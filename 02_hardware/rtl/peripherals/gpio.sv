@@ -31,15 +31,16 @@ always_ff @(posedge clk) begin
     case (address_offset)
       OUT_OFFSET: gpio_out <= wr_data[WIDTH-1:0];
       OE_OFFSET:  gpio_out_enable <= wr_data[WIDTH-1:0];
+      default: ;
     endcase 
   end 
 end
 
 always_comb begin
   case (address_offset)
-    OUT_OFFSET: rd_data = gpio_out;
-    IN_OFFSET:  rd_data = gpio_in;
-    OE_OFFSET:  rd_data = gpio_out_enable;
+    OUT_OFFSET: rd_data = 32'(gpio_out);
+    IN_OFFSET:  rd_data = 32'(gpio_in);
+    OE_OFFSET:  rd_data = 32'(gpio_out_enable);
     default:    rd_data = '0;
   endcase
 end 

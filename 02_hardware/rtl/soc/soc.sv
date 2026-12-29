@@ -6,6 +6,9 @@ module soc(
   input  logic reset,
   output logic state,
   output logic [1:0] trap,
+  input  logic [7:0] gpio_in,
+  output logic [7:0] gpio_out,
+  output logic [7:0] gpio_out_enable,
   input  logic uart_rx,
   output logic uart_tx,
 
@@ -71,6 +74,24 @@ ram u_ram(
   .address(data_address - `RAM_BASE_ADDR),
   .wr_data(data_write),
   .rd_data(ram_read_data)
+);
+
+// GPIO
+logic [63:0] gpio_address_offset;
+assign gpio_address_offset = data_address - `GPIO_BASE_ADDR;
+assign gpio_read_data[63:32] = '0;
+
+gpio u_gpio(
+  .clk(clk),
+  .reset(reset),
+  .gpio_select(gpio_select),
+  .wr_enable(mem_write && gpio_select),
+  .address_offset(gpio_address_offset[3:0]),
+  .wr_data(data_write[31:0]),
+  .rd_data(gpio_read_data[31:0]),
+  .gpio_in(gpio_in),
+  .gpio_out(gpio_out),
+  .gpio_out_enable(gpio_out_enable)
 );
 
 // UART
