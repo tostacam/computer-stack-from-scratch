@@ -54,6 +54,7 @@ soc_compile:
 		-Isoc \
 		-Icpu \
 		-Imemory \
+		-GTEST_MODE=1 \
 		--cc $(CPU_SRC) $(MEM_SRC) $(PER_SRC) soc/soc.sv \
 		--top-module soc \
 		--exe tools/run_rtl_soc.cpp \
