@@ -85,18 +85,12 @@ uart u_uart(
 );
 
 // address decoder
-always_comb begin
-  ram_select  = 0;
-  gpio_select = 0;
-  uart_select = 0;
-
-  if (data_address >= `RAM_BASE_ADDR && data_address < `RAM_END_ADDR)
-    ram_select = 1;
-  else if (data_address == `GPIO_BASE_ADDR)
-    gpio_select = 1;
-  else if (data_address == `UART_BASE_ADDR)
-    uart_select = 1;
-end 
+soc_address_decoder u_soc_address_decoder(
+  .address(data_address),
+  .ram_select(ram_select),
+  .gpio_select(gpio_select),
+  .uart_select(uart_select)
+);
 
 // read_data mux
 always_comb begin

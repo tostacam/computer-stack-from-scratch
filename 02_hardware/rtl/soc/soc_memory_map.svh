@@ -9,4 +9,8 @@
 `define GPIO_BASE_ADDR  64'h20000000
 `define UART_BASE_ADDR  64'h20000010
 
+// test device
+`define TEST_BASE_ADDR  64'h00020000
+`define TEST_END_ADDR   64'h00021000
+
 `endif
