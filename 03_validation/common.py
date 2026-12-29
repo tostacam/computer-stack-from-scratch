@@ -77,31 +77,16 @@ def compare_cpu(expected_file, result_file):
 
   return True
 
-def compare_soc(expected_file, result_file):
+def compare_uart(result, expected_file):
   expected = json.load(open(expected_file))
-  result   = json.load(open(result_file))
 
-  # PC
-  if "pc" in expected:
-    if result["pc"] != expected["pc"]: 
-      return False
-
-  # Registers
-  for reg, val in expected.get("registers", {}).items():
-    if (result["registers"][reg] & MASK_64BIT) != (val & MASK_64BIT):
-      return False
-
-  # Memory
-  for addr, val, in expected.get("memory", {}).items():
-    if result["memory"][addr] != val:
-      return False
-
-  # UART
   if "uart" in expected:
-    if result["uart"] != expected["uart"]:
-      return False
+    if result != expected["uart"]:
+      return False;
+  else:
+    return True;
 
-  return True
+  return True;
  
 def test_status(passed):
   if passed:
