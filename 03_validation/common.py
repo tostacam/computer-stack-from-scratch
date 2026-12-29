@@ -46,11 +46,15 @@ def run_cpu_rtl(base):
   ])
 
 def run_soc_rtl(base):
-  subprocess.run([
-    SOC_RTL,
-    f"+ROM={HEX_FILES}/{base}.hex",
-    RESULTS / f"{base}.rtl.json"
-  ])
+  return subprocess.run(
+    [
+      SOC_RTL,
+      f"+ROM={HEX_FILES}/{base}.hex",
+      RESULTS / f"{base}.rtl.json"
+    ],
+    capture_output = True,
+    text = True
+  )
 
 def compare_cpu(expected_file, result_file):
   expected = json.load(open(expected_file))
