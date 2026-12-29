@@ -3,37 +3,36 @@
 #include <iostream>
 #include <vector>
 
-#define MAX_CYCLES    100'000
-#define CPU_RUNNING   0
-#define SOC_MEM_SIZE  4
-#define SOC_MEM_START 0
+#define MAX_CYCLES 100'000
 
-struct SOC_data {
-  Vsoc system;
+enum TestStatus {
+  RUNNING = 0,
+  PASS    = 1,
+  FAIL    = 2,
+  TIMEOUT = 4
+};
+
+struct SOC_result {
+  TestStatus           test_status;
   std::vector<uint8_t> uart;
 };
 
 void tick(Vsoc *soc);
 void reset(Vsoc *soc); 
-void SOC_run(SOC_data *soc);
-void output_results(Vsoc *soc, std::vector<uint8_t> *uart, const char *filename);
+SOC_result SOC_run(Vsoc *soc);
+void print_results(const SOC_result& result);
 
 int main(int argc, char *argv[]) {
-  if (argc != 3) {
-    printf("Need input/output file: <program.cpp> +ROM=<input.hex> <output.json>\n");
-    return 1;
-  }
-
-  // SOC init
   Verilated::commandArgs(argc, argv);
-  SOC_data soc;
-  reset(&soc.system);
 
-  // SOC run
-  SOC_run(&soc);
+  Vsoc soc;
+  reset(&soc);
 
-  // Output
-  output_results(&soc.system, &soc.uart, argv[2]);
+  SOC_result result = SOC_run(&soc);
+
+  print_results(result);
+
+  return result.test_status == PASS ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 void tick(Vsoc *soc) {
@@ -51,85 +50,60 @@ void reset(Vsoc *soc) {
   soc->reset = 0;
 }
 
-void SOC_run(SOC_data *soc) {
+SOC_result SOC_run(Vsoc *soc) {
   const int CLKS_PER_BIT = 100'000'000 / 115'200;
 
-  int cycles = 0;
-  uint8_t uart_data = 0;
+  SOC_result result{};
 
-  while (cycles < MAX_CYCLES) {
+  bool    receiving   = false;
+  int     uart_cycles = 0;
+  uint8_t uart_data   = 0;
+  int     bit_index   = 0;
 
-    // run until UART is set to low
-    while (soc->system.uart_tx == 1 && cycles < MAX_CYCLES) {
-      tick(&soc->system);
-      ++cycles;
-    }
+  for (int cycles = 0; cycles < MAX_CYCLES;++cycles) {
+    tick(soc);
 
-    if (cycles == MAX_CYCLES) {
-      return;
-    }
-
-    // middle of first data bit
-    for (int i = 0; i < CLKS_PER_BIT + CLKS_PER_BIT/2; ++i) {
-      tick(&soc->system);
-      ++cycles;
-    }
-
-    uart_data = 0;
-
-    // capturing 8 data bits
-    for (int bit = 0; bit < 8; ++bit) {
-      if (soc->system.uart_tx) {
-        uart_data |= (1 << bit);
+    if (!receiving) {
+      if (soc->uart_tx == 0) {
+        receiving   = true;
+        uart_cycles = 0;
+        uart_data   = 0;
+        bit_index   = 0;
       }
+    } else {
+      ++uart_cycles;
 
-      for (int i = 0; i < CLKS_PER_BIT; ++i) {
-        tick(&soc->system);
-        ++cycles;
+      if (uart_cycles == CLKS_PER_BIT + CLKS_PER_BIT/2) {
+        uart_data |= uint8_t(soc->uart_tx << bit_index);
+        ++bit_index; 
+      } 
+      else if (bit_index > 0 && bit_index < 8 && uart_cycles == (bit_index + 1) * CLKS_PER_BIT + CLKS_PER_BIT/2) {
+        uart_data |= uint8_t(soc->uart_tx << bit_index);
+        ++bit_index;
+      }
+      else if (bit_index == 8 && uart_cycles == 9 * CLKS_PER_BIT + CLKS_PER_BIT/2) {
+        if (soc->uart_tx == 1) 
+          result.uart.push_back(uart_data);
+        receiving = false;
       }
     }
 
-    soc->uart.push_back(uart_data);
-  }
-}
-
-int ram_word(Vsoc *soc, int i) {
-  int word = 0;
-
-  word |= soc->debug_ram[i];
-  word |= soc->debug_ram[i + 1] << 8;
-  word |= soc->debug_ram[i + 2] << 16;
-  word |= soc->debug_ram[i + 3] << 24;
-
-  return word;
-}
-
-void output_results(Vsoc *soc, std::vector<uint8_t> *uart, const char *filename) {
-  FILE *fp = fopen(filename, "w");
-
-  fprintf(fp, "{\n");
-  fprintf(fp, "  \"pc\": %llu,\n", soc->debug_pc);
-  fprintf(fp, "  \"registers\": {\n");
-  for (int i = 0; i < 32; ++i) {
-    fprintf(fp, "    \"x%d\": %llu%s\n", i, soc->debug_rf[31-i], (i == 31) ? "" : ",");
-  }
-  fprintf(fp, "  },\n");
-  fprintf(fp, "  \"memory\": {\n");
-  for (int i = SOC_MEM_START; i < SOC_MEM_START + SOC_MEM_SIZE; ++i) {
-    fprintf(fp, "    \"0x%05d\": %d%s\n", i, ram_word(soc, i), (i == SOC_MEM_START + SOC_MEM_SIZE - 1) ? "" : ",");
-  }
-  fprintf(fp, "  },\n");
-  if (uart->empty()) {
-    fprintf(fp, "  \"uart\": \"\"\n");
-  }
-  else {
-    fprintf(fp, "  \"uart\": \"");
-    for (auto c : *uart) {
-      fprintf(fp, "%c", static_cast<int>(c));
+    if (soc->test_status == PASS || soc->test_status == FAIL) {
+      result.test_status = static_cast<TestStatus>(soc->test_status);
+      return result;
     }
-    fprintf(fp, "\"\n");
   }
-  fprintf(fp, "}\n");
-  fclose(fp);
+
+  result.test_status = TIMEOUT;
+  return result;
 }
- 
+
+void print_results(const SOC_result& result) {
+  std::cout << "TEST=" << result.test_status << '\n';
+
+  std::cout << "UART=";
+  for (auto c : result.uart) {
+    std::cout << static_cast<char>(c);
+  }
+  std::cout <<'\n';
+}
