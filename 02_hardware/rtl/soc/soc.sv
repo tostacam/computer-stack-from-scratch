@@ -1,7 +1,9 @@
 `include "mem_params.svh"
 `include "soc_memory_map.svh"
 
-module soc(
+module soc #(
+  parameter bit TEST_MODE = 0
+)(
   input  logic clk,
   input  logic reset,
   output logic state,
@@ -11,6 +13,7 @@ module soc(
   output logic [7:0] gpio_out_enable,
   input  logic uart_rx,
   output logic uart_tx,
+  output logic [1:0] test_status,
 
   // debug signals
   output logic [63:0] debug_pc,
@@ -32,10 +35,16 @@ logic [63:0] data_read;
 logic        mem_read;
 logic        mem_write;
 
-// Device selects
+// GPIO
+logic [63:0] gpio_address_offset;
+assign gpio_address_offset = data_address - `GPIO_BASE_ADDR;
+assign gpio_read_data[63:32] = '0;
+
+// address decoder select
 logic ram_select;
 logic gpio_select;
 logic uart_select;
+logic test_select;
 
 // Device read data
 logic [63:0] ram_read_data;
@@ -77,10 +86,6 @@ ram u_ram(
 );
 
 // GPIO
-logic [63:0] gpio_address_offset;
-assign gpio_address_offset = data_address - `GPIO_BASE_ADDR;
-assign gpio_read_data[63:32] = '0;
-
 gpio u_gpio(
   .clk(clk),
   .reset(reset),
@@ -105,12 +110,24 @@ uart u_uart(
   .tx(uart_tx)
 );
 
+// Test Device
+soc_test_device u_soc_test_device(
+  .clk(clk),
+  .reset(reset),
+  .wr_enable(mem_write && test_select),
+  .wr_data(data_write[31:0]),
+  .status(test_status)
+);
+
 // address decoder
-soc_address_decoder u_soc_address_decoder(
+soc_address_decoder #(
+  .TEST_MODE(TEST_MODE)  
+) u_soc_address_decoder(
   .address(data_address),
   .ram_select(ram_select),
   .gpio_select(gpio_select),
-  .uart_select(uart_select)
+  .uart_select(uart_select),
+  .test_select(test_select)
 );
 
 // read_data mux
