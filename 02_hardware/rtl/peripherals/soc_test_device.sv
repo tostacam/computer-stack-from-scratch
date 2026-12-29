@@ -1,23 +1,16 @@
 module soc_test_device(
-  input logic clk,
-  input logic reset,
-
-  input logic wr_enable,
-  input logic [3:0] address_offset,
-  input logic [31:0] wr_data,
-  input logic [31:0] rd_data,
-
-  output logic [31:0] test_status,
-  output logic [31:0] test_code,
-  output logic [31:0] test_actual,
-  output logic [31:0] test_expected
+  input  logic clk,
+  input  logic reset,
+  input  logic wr_enable,
+  input  logic [31:0] wr_data,
+  output logic [31:0] status
 );
 
-localparam logic [3:0] STATUS_OFFSET    = 4'h0;
-localparam logic [3:0] CODE_OFFSET      = 4'h4;
-localparam logic [3:0] ACTUAL_OFFSET    = 4'h8;
-localparam logic [3:0] EXPECTED_OFFSET  = 4'hC;
-
-
+always_ff @(posedge clk) begin
+  if (reset)
+    status <= 0;
+  else if (wr_enable)
+    status <= wr_data;
+end 
 
 endmodule
