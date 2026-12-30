@@ -25,13 +25,17 @@
 
 The system uses a simple memory-mapped architecture where all peripherals are accessed through the CPU's address space.
 
-| Address Range | Size | Device | Description |
-|---------------|------|--------|-------------|
-| `0x00000000` - `0x0000FFFF` | 64 KB | Boot ROM | Stores the bootloader and program code. Reset vector points here. |
-| `0x00010000` - `0x0001FFFF` | 64 KB | RAM | General-purpose read/write memory for stack, data, and heap. |
-| `0x20000000` | 4 B | GPIO | General-purpose input/output register. |
-| `0x20000010` | 4 B | UART TX | UART transmit register. Writing a byte sends it over the serial interface. |
-| `0x20000014` | 4 B | UART RX | UART receive register. Reading returns the next received byte. |
+| Address Range | Size | Device |
+|---------------|------|--------|
+| `0x00000000` - `0x0000FFFF` | 64 kB | Boot ROM |
+| `0x00010000` - `0x0001FFFF` | 64 kB | RAM |
+| `0x00020000` - `0x00021000` | 4 kB | Testing ONLY |
+| `0x20000000` | 4 B | GPIO Output |
+| `0x20000004` | 4 B | GPIO Input |
+| `0x20000008` | 4 B | GPIO Output Enable |
+| `0x20000010` | 4 B | UART TX data |
+| `0x20000014` | 4 B | UART RX data |
+| `0x20000018` | 1 B (0, 1 bit) | UART Status |
 
 #### Notes
 - The CPU has a **32-bit address space**, but only a small portion is currently used.
