@@ -133,6 +133,10 @@ def resolve_pseudo_label(tokens, symbol_table):
   pc = SECTION_BASES[".text"]
 
   for token in tokens:
+    if len(token) == 1 and token[0].endswith(":"):
+      tokens_expand.append(token)
+      continue
+
     if token[0] == "la":
       rd    = token[1]
       label = token[2]
@@ -142,7 +146,7 @@ def resolve_pseudo_label(tokens, symbol_table):
       lower_val = offset - (upper_val << 12)
 
       tokens_expand.append(["auipc", rd, str(upper_val)])
-      tokens_expand.append(["addi", rd, str(lower_val)])
+      tokens_expand.append(["addi", rd, rd, str(lower_val)])
 
       pc += 8
 
