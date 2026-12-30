@@ -10,10 +10,21 @@ def run_gnu_assembler(filename, gnu_prefix):
     f"{gnu_prefix}.o"
   ], check = True)
 
+  subprocess.run([
+    "riscv64-unknown-elf-ld",
+    "-m", "elf32lriscv",
+    "--no-relax",
+    "-Ttext=0",
+    "-e", "_start",
+    "-o",
+    f"{gnu_prefix}.elf",
+    f"{gnu_prefix}.o"
+  ], check=True)
+
   result = subprocess.run([
     "riscv64-unknown-elf-objdump",
     "-d",
-    f"{gnu_prefix}.o"
+    f"{gnu_prefix}.elf"
   ], capture_output = True, text = True, check = True)
 
   with open(f"{gnu_prefix}.hex", "w") as file:
