@@ -50,6 +50,8 @@ list of instructions
   - `jal`, `jalr`
 - System
   - `ecall`, `ebreak`
+- Pseudo-Instructions
+  - `li`, `la`, `j`, `call`, `ret`
 
 ---
 
