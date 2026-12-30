@@ -50,11 +50,12 @@ def expand_pseudo(tokens):
       if -2048 <= value and value <= 2047:
         tokens_expand.append(["addi", rd, "x0", str(value)])
       else:
-        upper_val = (value >> 12)
+        upper_val = (value + 0x800 >> 12)
         lower_val = value - (upper_val << 12)
 
         tokens_expand.append(["lui", rd, str(upper_val)])
-        tokens_expand.append(["addi", rd, "x0", str(lower_val)])
+        if (lower_val != 0):
+          tokens_expand.append(["addi", rd, rd, str(lower_val)])
 
     elif token[0] == "la":
       tokens_expand.append(token);
