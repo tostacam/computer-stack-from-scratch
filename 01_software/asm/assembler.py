@@ -64,7 +64,7 @@ def expand_pseudo(tokens):
       tokens_expand.append(["jal", "x0", token[1]])
 
     elif token[0] == "call":
-      tokens_expand.append(["jal", "x0", token[1]])
+      tokens_expand.append(token);
 
     elif token[0] == "ret":
       tokens_expand.append(["jalr", "x0", "0", "x1"])
@@ -114,6 +114,9 @@ def first_pass(tokens):
     # pseudo-instr la (8 bytes for auipc + addi)
     elif token[0] == "la":
       section_offsets[section_current] += 8
+    # pseudo-instr call (8 bytes for auipc + jalr)
+    elif token[0] == "call":
+      section_offsets[section_current] += 8
     else:
       section_offsets[section_current] += 4
 
@@ -140,6 +143,18 @@ def resolve_pseudo_label(tokens, symbol_table):
 
       tokens_expand.append(["auipc", rd, str(upper_val)])
       tokens_expand.append(["addi", rd, str(lower_val)])
+
+      pc += 8
+
+    elif token[0] == "call":
+      label = token[1]
+
+      offset    = symbol_table[label] - pc;
+      upper_val = offset >> 12
+      lower_val = offset - (upper_val << 12)
+
+      tokens_expand.append(["auipc", "x1", str(upper_val)])
+      tokens_expand.append(["jalr", "x1", str(lower_val), "x1"])   # RISC-V: x1 return address
 
       pc += 8
 
