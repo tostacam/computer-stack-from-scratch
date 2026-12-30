@@ -138,7 +138,7 @@ def resolve_pseudo_label(tokens, symbol_table):
       label = token[2]
 
       offset    = symbol_table[label] - pc;
-      upper_val = offset >> 12
+      upper_val = (offset + 0x800) >> 12
       lower_val = offset - (upper_val << 12)
 
       tokens_expand.append(["auipc", rd, str(upper_val)])
@@ -150,7 +150,7 @@ def resolve_pseudo_label(tokens, symbol_table):
       label = token[1]
 
       offset    = symbol_table[label] - pc;
-      upper_val = offset >> 12
+      upper_val = (offset + 0x800) >> 12
       lower_val = offset - (upper_val << 12)
 
       tokens_expand.append(["auipc", "x1", str(upper_val)])
