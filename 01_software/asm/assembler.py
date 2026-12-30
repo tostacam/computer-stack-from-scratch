@@ -39,6 +39,32 @@ def tokenize(program):
 
   return tokens
 
+def expand_pseudo(tokens):
+  tokens_expand = []
+
+  for token in tokens:
+    if token[0] == "li":
+      tokens_expand.append(["lui", token[1], int(token[:-3], 0)])
+      tokens_expand.append(["addi", token[1], token[1], int(token[-3:], 0)])
+
+    elif token[0] == "la":
+      tokens_expand.append(["auipc", token[1], int(token[:-3], 0)])
+      tokens_expand.append(["addi", token[1], token[1], int(token[-3:], 0)])
+
+    elif token[0] == "j":
+      tokens_expand.append(["jal", "x0", token[1]])
+
+    elif token[0] == "call":
+      tokens_expand.append(["jal", "x0", token[1])
+
+    elif token[0] == "ret":
+      tokens_expand.append(["jalr", "x0", "0", "x1"])
+
+    else:
+      tokens_expand.append(token)
+
+  return tokens_expand
+
 def first_pass(tokens):
   symbol_table = {}
   section_offsets = {section: 0 for section in SECTION_BASES}
@@ -313,8 +339,9 @@ def write_file(output_filename, machine_code):
 def main(input_filename, output_filename):
   program       = read_file(input_filename)
   tokens        = tokenize(program)
-  symbol_table  = first_pass(tokens)
-  instructions  = parse(tokens, symbol_table)
+  tokens_expand = expand_pseudo(tokens)
+  symbol_table  = first_pass(tokens_expand)
+  instructions  = parse(tokens_expand, symbol_table)
   machine_code  = encode(instructions, symbol_table)
   write_file(output_filename, machine_code);
 
