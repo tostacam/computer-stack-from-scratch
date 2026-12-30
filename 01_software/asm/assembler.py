@@ -44,14 +44,20 @@ def expand_pseudo(tokens):
 
   for token in tokens:
     if token[0] == "li":
-      upper_val = int(token[2], 0) >> 12
-      lower_val = int(token[2], 0) - (upper_val << 12)
-      tokens_expand.append(["lui", token[1], upper_val])
-      tokens_expand.append(["addi", token[1], token[1], lower_val])
+      rd = token[1]
+      value = int(token[2], 0)
+
+      if -2048 <= value and value <= 2047:
+        tokens_expand.append(["addi", rd, "x0", str(value)])
+      else:
+        upper_val = (value >> 12)
+        lower_val = value - (upper_val << 12)
+
+        tokens_expand.append(["lui", rd, str(upper_val)])
+        tokens_expand.append(["addi", rd, "x0", str(lower_val)])
 
     elif token[0] == "la":
-      tokens_expand.append(["auipc", token[1], int(token[:-3], 0)])
-      tokens_expand.append(["addi", token[1], token[1], int(token[-3:], 0)])
+      tokens_expand.append(token);
 
     elif token[0] == "j":
       tokens_expand.append(["jal", "x0", token[1]])
@@ -104,6 +110,9 @@ def first_pass(tokens):
       section_offsets[section_current] += 1
     elif token[0] == ".space":
       section_offsets[section_current] += int(token[1], 0)
+    # pseudo-instr la (8 bytes for auipc + addi)
+    elif token[0] == "la":
+      section_offsets[section_current] += 8
     else:
       section_offsets[section_current] += 4
 
@@ -114,6 +123,30 @@ def resolve_value(value, symbol_table):
     return symbol_table[value]
 
   return int(value, 0)
+
+def resolve_pseudo_label(tokens, symbol_table):
+  tokens_expand = []
+  pc = SECTION_BASES[".text"]
+
+  for token in tokens:
+    if token[0] == "la":
+      rd    = token[1]
+      label = token[2]
+
+      offset    = symbol_table[label] - pc;
+      upper_val = offset >> 12
+      lower_val = offset - (upper_val << 12)
+
+      tokens_expand.append(["auipc", rd, str(upper_val)])
+      tokens_expand.append(["addi", rd, str(lower_val)])
+
+      pc += 8
+
+    else:
+      tokens_expand.append(token)
+      pc += 4
+
+  return tokens_expand
 
 def parse(tokens, symbol_table):
   instructions = []
@@ -144,6 +177,10 @@ def parse(tokens, symbol_table):
       raise ValueError(
         f"no instruction allowed outside of .text for now"
       )
+
+    # pseudo-instructions
+    if token[0] in ["la"]:
+      continue 
 
     mnemonic = token[0]
     isa_data = instruction_table[mnemonic]
@@ -343,6 +380,7 @@ def main(input_filename, output_filename):
   tokens        = tokenize(program)
   tokens_expand = expand_pseudo(tokens)
   symbol_table  = first_pass(tokens_expand)
+  tokens_expand = resolve_pseudo_label(tokens_expand, symbol_table)
   instructions  = parse(tokens_expand, symbol_table)
   machine_code  = encode(instructions, symbol_table)
   write_file(output_filename, machine_code);
