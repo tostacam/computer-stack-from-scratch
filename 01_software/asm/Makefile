@@ -1,4 +1,4 @@
-TEST_FILE = tests/system_calls.s
+TEST_FILE = tests/pseudo_instr.s
 
 test_assembler:
 	python3 validate_assembler.py $(TEST_FILE)

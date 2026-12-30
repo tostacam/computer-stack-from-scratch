@@ -44,8 +44,10 @@ def expand_pseudo(tokens):
 
   for token in tokens:
     if token[0] == "li":
-      tokens_expand.append(["lui", token[1], int(token[:-3], 0)])
-      tokens_expand.append(["addi", token[1], token[1], int(token[-3:], 0)])
+      upper_val = int(token[2], 0) >> 12
+      lower_val = int(token[2], 0) - (upper_val << 12)
+      tokens_expand.append(["lui", token[1], upper_val])
+      tokens_expand.append(["addi", token[1], token[1], lower_val])
 
     elif token[0] == "la":
       tokens_expand.append(["auipc", token[1], int(token[:-3], 0)])
@@ -55,7 +57,7 @@ def expand_pseudo(tokens):
       tokens_expand.append(["jal", "x0", token[1]])
 
     elif token[0] == "call":
-      tokens_expand.append(["jal", "x0", token[1])
+      tokens_expand.append(["jal", "x0", token[1]])
 
     elif token[0] == "ret":
       tokens_expand.append(["jalr", "x0", "0", "x1"])
