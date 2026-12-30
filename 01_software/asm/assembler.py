@@ -80,6 +80,11 @@ def first_pass(tokens):
   section_current = ".text"
 
   for token in tokens:
+    # gnu style section definition
+    if token[0] == ".section":
+      section_current = token[1]
+      continue
+
     # defintion / constant
     if len(token) == 3 and token[1] == "=":
       symbol_table[token[0]] = int(token[2], 0)
@@ -133,7 +138,7 @@ def resolve_pseudo_label(tokens, symbol_table):
   pc = SECTION_BASES[".text"]
 
   for token in tokens:
-    if len(token) == 1 and token[0].endswith(":"):
+    if token[0] == ".section" or (len(token) == 1 and token[0].endswith(":")):
       tokens_expand.append(token)
       continue
 
@@ -173,6 +178,11 @@ def parse(tokens, symbol_table):
   section_current = ".text"
 
   for token in tokens:
+    # gnu style section definition
+    if token[0] == ".section":
+      section_current = token[1]
+      continue
+
     # section change
     if len(token) == 1 and token[0] in SECTION_BASES:
       section_current = token[0]
@@ -400,6 +410,7 @@ def main(input_filename, output_filename):
   tokens        = tokenize(program)
   tokens_expand = expand_pseudo(tokens)
   symbol_table  = first_pass(tokens_expand)
+  print(symbol_table)
   tokens_expand = resolve_pseudo_label(tokens_expand, symbol_table)
   instructions  = parse(tokens_expand, symbol_table)
   machine_code  = encode(instructions, symbol_table)

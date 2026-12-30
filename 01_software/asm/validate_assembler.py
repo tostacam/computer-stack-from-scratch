@@ -66,19 +66,25 @@ def compare_files(file1, file2):
     print("FAIL: files have different lengths")
 
 def main():
-  if len(sys.argv) != 2:
-    print(f"Need input/output files: python3 {sys.argv[0]} <input.s>")
-    sys.exit(1)
+  if sys.argv[1] == "DEBUG=1":
+    filename = sys.argv[2]
+    own_prefix = "tests/assembler_file_own"
+    run_own_assembler(filename, own_prefix)
 
-  filename = sys.argv[1]
+  else:
+    if len(sys.argv) != 2:
+      print(f"Need input/output files: python3 {sys.argv[0]} <input.s>")
+      sys.exit(1)
 
-  gnu_prefix = "tests/assembler_file_gnu"
-  own_prefix = "tests/assembler_file_own"
+    filename = sys.argv[1]
 
-  run_gnu_assembler(filename, gnu_prefix)
-  run_own_assembler(filename, own_prefix)
+    gnu_prefix = "tests/assembler_file_gnu"
+    own_prefix = "tests/assembler_file_own"
 
-  compare_files(f"{gnu_prefix}.hex", own_prefix)
+    run_gnu_assembler(filename, gnu_prefix)
+    run_own_assembler(filename, own_prefix)
+
+    compare_files(f"{gnu_prefix}.hex", own_prefix)
 
 if __name__ == "__main__":
   main()
