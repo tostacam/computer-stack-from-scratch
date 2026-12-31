@@ -1,3 +1,4 @@
+from pprint import pprint
 import sys
 from instruction_table import instruction_table
 
@@ -74,9 +75,7 @@ def expand_pseudo(tokens):
 
   return tokens_expand
 
-def first_pass(tokens):
-  symbol_table = {}
-  section_sizes = {}
+def first_pass(tokens, program):
   section_offsets = {section: 0 for section in SECTION_BASES}
   section_current = ".text"
 
@@ -88,7 +87,7 @@ def first_pass(tokens):
 
     # defintion / constant
     if len(token) == 3 and token[1] == "=":
-      symbol_table[token[0]] = int(token[2], 0)
+      program["symbols"][token[0]] = int(token[2], 0)
       continue
 
     # section change
@@ -98,7 +97,7 @@ def first_pass(tokens):
 
     # labels within section
     if token[0].endswith(":"):
-      symbol_table[token[0].strip(":")] = {
+      program["symbols"][token[0].strip(":")] = {
         "section": section_current,
         "offset": section_offsets[section_current]
       }
@@ -126,35 +125,71 @@ def first_pass(tokens):
     else:
       section_offsets[section_current] += 4
 
-  section_sizes = {
-      ".text": section_offsets[".text"],
-      ".rodata": section_offsets[".rodata"],
-      ".data": section_offsets[".data"],
-      ".bss": section_offsets[".bss"]
+  program["section_size"][".text"]   = section_offsets[".text"]
+  program["section_size"][".rodata"] = section_offsets[".rodata"]
+  program["section_size"][".data"]   = section_offsets[".data"]
+  program["section_size"][".bss"]    = section_offsets[".bss"]
+
+  return
+
+def assemble_sections(tokens, program):
+  section_current = ".text"
+
+  sections = {
+    ".text": bytearray(),
+    ".rodata": bytearray(),
+    ".data": bytearray(),
+    ".bss": bytearray()
   }
 
-  return symbol_table, section_sizes
+  for token in tokens:
+    if token[0] == ".section":
+      section_current = token[1]
+      continue
 
-def resolve_value(value, symbol_table):
-  if value in symbol_table:
-    return symbol_table[value]
+    if len(token) == 1 and token[0] in SECTION_BASES:
+      section_current = token[0]
+      continue
+
+    if token[0].endswith(":"):
+      token = token[1:]
+
+      if not token:
+        continue
+  
+    datatype_sizes = {
+      ".byte": 1,
+      ".half": 2,
+      ".word": 4
+    }
+
+    if token[0] in datatype_sizes:
+      size = datatype_sizes[token[0]]
+      value = int(token[1], 0)
+      mask = (1 << (size * 8)) - 1
+      sections[section_current].extend((value & mask).to_bytes(size, "little"))
+
+  program["section_data"] = sections
+
+def resolve_value(value, symbols):
+  if value in symbols:
+    return symbols[value]
 
   return int(value, 0)
 
-def resolve_pseudo_label(tokens, symbol_table):
+def resolve_pseudo_label(tokens, program):
   tokens_expand = []
   pc = SECTION_BASES[".text"]
 
   for token in tokens:
     if token[0] == ".section" or (len(token) == 1 and token[0].endswith(":")):
-      tokens_expand.append(token)
       continue
 
-    if token[0] == "la":
+    elif token[0] == "la":
       rd    = token[1]
       label = token[2]
 
-      offset    = symbol_table[label]["offset"] - pc;
+      offset    = program["symbols"][label]["offset"] - pc;
       upper_val = (offset + 0x800) >> 12
       lower_val = offset - (upper_val << 12)
 
@@ -166,7 +201,7 @@ def resolve_pseudo_label(tokens, symbol_table):
     elif token[0] == "call":
       label = token[1]
 
-      offset    = symbol_table[label]["offset"] - pc;
+      offset    = program["symbols"][label]["offset"] - pc;
       upper_val = (offset + 0x800) >> 12
       lower_val = offset - (upper_val << 12)
 
@@ -181,7 +216,7 @@ def resolve_pseudo_label(tokens, symbol_table):
 
   return tokens_expand
 
-def parse(tokens, symbol_table):
+def parse(tokens, program):
   instructions = []
   section_current = ".text"
 
@@ -239,7 +274,7 @@ def parse(tokens, symbol_table):
           "mnemonic": mnemonic,
           "rd"      : register_number(token[1]),
           "rs1"     : register_number(token[2]),
-          "imm"     : resolve_value(token[3], symbol_table)
+          "imm"     : resolve_value(token[3], program["symbols"])
         }
       elif isa_data["I-type"] == "offset":
         instruction = {
@@ -247,7 +282,7 @@ def parse(tokens, symbol_table):
           "mnemonic": mnemonic,
           "rd"      : register_number(token[1]),
           "rs1"     : register_number(token[3]),
-          "imm"     : resolve_value(token[2], symbol_table)
+          "imm"     : resolve_value(token[2], program["symbols"])
         }
       elif isa_data["I-type"] == "system":
         instruction = {
@@ -262,7 +297,7 @@ def parse(tokens, symbol_table):
         "type"    : "S",
         "mnemonic": mnemonic,
         "rs2"     : register_number(token[1]),
-        "imm"     : resolve_value(token[2], symbol_table),
+        "imm"     : resolve_value(token[2], program["symbols"]),
         "rs1"     : register_number(token[3])
       }
     elif instruction_type == "B":
@@ -271,28 +306,28 @@ def parse(tokens, symbol_table):
         "mnemonic": mnemonic,
         "rs1"     : register_number(token[1]),
         "rs2"     : register_number(token[2]),
-        "label"   : symbol_table[token[3]]["offset"]
+        "label"   : program["symbols"][token[3]]["offset"]
       }
     elif instruction_type == "U":
       instruction = {
         "type"    : "U",
         "mnemonic": mnemonic,
         "rd"      : register_number(token[1]),
-        "imm"     : resolve_value(token[2], symbol_table)
+        "imm"     : resolve_value(token[2], program["symbols"])
       }
     elif instruction_type == "J":
       instruction = {
         "type"    : "J",
         "mnemonic": mnemonic,
         "rd"      : register_number(token[1]),
-        "label"   : symbol_table[token[2]]["offset"]
+        "label"   : program["symbols"][token[2]]["offset"]
       }
 
     instructions.append(instruction)
 
   return instructions
 
-def encode(instructions, symbol_table):
+def encode(instructions, program):
   machine_code = []
   pc = 0
 
@@ -404,8 +439,11 @@ def encode(instructions, symbol_table):
         | (imm_20 << 31)
       )
 
+    program["section_data"][".text"].extend(
+      (encoded_instruction & 0xFFFFFFFF).to_bytes(4, "little"))
     machine_code.append(encoded_instruction)
     pc += 4
+
   return machine_code
 
 def write_file(output_filename, machine_code):
@@ -413,16 +451,45 @@ def write_file(output_filename, machine_code):
     for instruction in machine_code:
       file.write(f"{instruction & 0xFFFFFFFF:08x}\n")
 
+def print_sections(program):
+  for name, data in program["section_data"].items():
+    print(f"\n{name} ({program["section_size"][name]} bytes)")
+
+    for offset in range(0, len(data), 4):
+      chunk = data[offset:offset + 4]
+      print(f"  {offset:04x}:  {chunk.hex(' ')}")
+  
+  print(f"\n.bss ({program['section_size']['.bss']} bytes reserved)")
+
+  for section in SECTION_BASES:
+    print(f"\n{section}")
+
+    for name, symbol in program["symbols"].items():
+      if isinstance(symbol, dict) and symbol.get("section") == section:
+        print(f"  {symbol['offset']:04x}  {name}")
+
 def main(input_filename, output_filename):
-  program       = read_file(input_filename)
-  tokens        = tokenize(program)
+  program = {
+    "section_size": {},
+    "section_data": {},
+    "symbols": {},
+    "relocations": {}
+  }
+
+  program_file  = read_file(input_filename)
+  tokens        = tokenize(program_file)
   tokens_expand = expand_pseudo(tokens)
-  symbol_table, section_sizes = first_pass(tokens_expand)
-  print(symbol_table)
-  print(section_sizes)
-  tokens_expand = resolve_pseudo_label(tokens_expand, symbol_table)
-  instructions  = parse(tokens_expand, symbol_table)
-  machine_code  = encode(instructions, symbol_table)
+
+  first_pass(tokens_expand, program)
+  assemble_sections(tokens_expand, program)
+  tokens_expand = resolve_pseudo_label(tokens_expand, program)
+
+  instructions = parse(tokens_expand, program)
+
+  machine_code = encode(instructions, program)
+
+  print_sections(program)
+
   write_file(output_filename, machine_code);
 
 if __name__ == "__main__":
