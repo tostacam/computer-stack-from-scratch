@@ -1,7 +1,11 @@
-from pprint import pprint
 import sys
 from instruction_table import instruction_table
 
+DATA_SIZES = {
+  ".byte": 1, 
+  ".half": 2,
+  ".word": 4
+}
 SECTION_BASES = {
   ".text":    0x000,
   ".rodata":  0x100,
@@ -16,7 +20,7 @@ def read_file(input_filename):
   with open(input_filename, "r") as file:
     lines = file.readlines()
 
-  program = []
+  program_lines = []
 
   for line in lines:
     line = line.split("#")[0]
@@ -25,9 +29,9 @@ def read_file(input_filename):
     if not line:
       continue
 
-    program.append(line)
+    program_lines.append(line)
 
-  return program
+  return program_lines
 
 def tokenize(program):
   tokens = []
@@ -75,105 +79,110 @@ def expand_pseudo(tokens):
 
   return tokens_expand
 
-def first_pass(tokens, program):
-  section_offsets = {section: 0 for section in SECTION_BASES}
-  section_current = ".text"
+
+
+def section_name(token):
+  if token[0] == ".section":
+    return token[1]
+  if len(token) == 1 and token[0] in SECTION_BASES:
+    return token[0]
+  return None
+
+
+def first_pass(tokens):
+  offsets = dict.fromkeys(SECTION_BASES, 0)
+  symbols = {}
+  section = ".text"
 
   for token in tokens:
-    # gnu style section definition
-    if token[0] == ".section":
-      section_current = token[1]
+    new_section = section_name(token)
+    if new_section is not None:
+      if new_section not in offsets:
+        raise ValueError(f"Unknown section: {new_section}")
+      section = new_section
       continue
 
-    # defintion / constant
     if len(token) == 3 and token[1] == "=":
-      program["symbols"][token[0]] = int(token[2], 0)
+      symbols[token[0]] = int(token[2], 0)
       continue
 
-    # section change
-    if len(token) == 1 and token[0] in SECTION_BASES:
-      section_current = token[0]
-      continue
-
-    # labels within section
     if token[0].endswith(":"):
-      program["symbols"][token[0].strip(":")] = {
-        "section": section_current,
-        "offset": section_offsets[section_current]
-      }
-
+      symbols[token[0][:-1]] = {"section": section, "offset": offsets[section]}
       token = token[1:]
-
       if not token:
         continue
 
-    # data types
-    if token[0] == ".word": 
-      section_offsets[section_current] += 4
-    elif token[0] == ".half":
-      section_offsets[section_current] += 2
-    elif token[0] == ".byte":
-      section_offsets[section_current] += 1
-    elif token[0] == ".space":
-      section_offsets[section_current] += int(token[1], 0)
-    # pseudo-instr la (8 bytes for auipc + addi)
-    elif token[0] == "la":
-      section_offsets[section_current] += 8
-    # pseudo-instr call (8 bytes for auipc + jalr)
-    elif token[0] == "call":
-      section_offsets[section_current] += 8
+    op = token[0]
+    if op in DATA_SIZES:
+      offsets[section] += DATA_SIZES[op]
+    elif op == ".space":
+      size = int(token[1], 0)
+      if size < 0:
+        raise ValueError("Negative .space size")
+      offsets[section] += size
+    elif op in ("la", "call"):
+      offsets[section] += 8
     else:
-      section_offsets[section_current] += 4
+      offsets[section] += 4
 
-  program["section_size"][".text"]   = section_offsets[".text"]
-  program["section_size"][".rodata"] = section_offsets[".rodata"]
-  program["section_size"][".data"]   = section_offsets[".data"]
-  program["section_size"][".bss"]    = section_offsets[".bss"]
+  return symbols, offsets
 
-  return
 
-def assemble_sections(tokens, program):
-  section_current = ".text"
-
-  sections = {
-    ".text": bytearray(),
-    ".rodata": bytearray(),
-    ".data": bytearray(),
-    ".bss": bytearray()
-  }
+def assemble_sections(tokens, symbols, section_sizes):
+  data = {name: bytearray() for name in SECTION_BASES if name != ".bss"}
+  text_tokens = []
+  section = ".text"
 
   for token in tokens:
-    if token[0] == ".section":
-      section_current = token[1]
+    new_section = section_name(token)
+    if new_section is not None:
+      section = new_section
       continue
 
-    if len(token) == 1 and token[0] in SECTION_BASES:
-      section_current = token[0]
+    if len(token) == 3 and token[1] == "=":
       continue
 
     if token[0].endswith(":"):
       token = token[1:]
-
       if not token:
         continue
-  
-    datatype_sizes = {
-      ".byte": 1,
-      ".half": 2,
-      ".word": 4
-    }
 
-    if token[0] in datatype_sizes:
-      size = datatype_sizes[token[0]]
-      value = int(token[1], 0)
-      mask = (1 << (size * 8)) - 1
-      sections[section_current].extend((value & mask).to_bytes(size, "little"))
+    op = token[0]
+    if section == ".bss":
+      if op != ".space":
+        raise ValueError(".bss currently supports only .space")
+      continue
 
-  program["section_data"] = sections
+    if op in DATA_SIZES:
+      size = DATA_SIZES[op]
+      value = int(token[1], 0) & ((1 << (size * 8)) - 1)
+      data[section].extend(value.to_bytes(size, "little"))
+    elif op == ".space":
+      data[section].extend(bytes(int(token[1], 0)))
+    elif section == ".text":
+      text_tokens.append(token)
+    else:
+      raise ValueError(f"Instruction outside .text: {op}")
+
+  program = {
+    "symbols": symbols,
+    "section_size": section_sizes,
+    "section_data": data,
+    "relocations": [],
+  }
+  expanded = resolve_pseudo_label(text_tokens, program)
+  instructions = parse(expanded, program)
+  for instruction in encode(instructions, program):
+    data[".text"].extend((instruction & 0xFFFFFFFF).to_bytes(4, "little"))
+  return program
+
 
 def resolve_value(value, symbols):
   if value in symbols:
-    return symbols[value]
+    symbol = symbols[value]
+    if isinstance(symbol, dict):
+      return SECTION_BASES[symbol["section"]] + symbol["offset"]
+    return symbol
 
   return int(value, 0)
 
@@ -189,7 +198,7 @@ def resolve_pseudo_label(tokens, program):
       rd    = token[1]
       label = token[2]
 
-      offset    = program["symbols"][label]["offset"] - pc;
+      offset    = resolve_value(label, program["symbols"]) - pc
       upper_val = (offset + 0x800) >> 12
       lower_val = offset - (upper_val << 12)
 
@@ -201,7 +210,7 @@ def resolve_pseudo_label(tokens, program):
     elif token[0] == "call":
       label = token[1]
 
-      offset    = program["symbols"][label]["offset"] - pc;
+      offset    = resolve_value(label, program["symbols"]) - pc
       upper_val = (offset + 0x800) >> 12
       lower_val = offset - (upper_val << 12)
 
@@ -439,8 +448,6 @@ def encode(instructions, program):
         | (imm_20 << 31)
       )
 
-    program["section_data"][".text"].extend(
-      (encoded_instruction & 0xFFFFFFFF).to_bytes(4, "little"))
     machine_code.append(encoded_instruction)
     pc += 4
 
@@ -452,48 +459,43 @@ def write_file(output_filename, machine_code):
       file.write(f"{instruction & 0xFFFFFFFF:08x}\n")
 
 def print_sections(program):
+  print()
   for name, data in program["section_data"].items():
-    print(f"\n{name} ({program["section_size"][name]} bytes)")
+    print(f"{name} ({program["section_size"][name]} bytes)")
 
     for offset in range(0, len(data), 4):
       chunk = data[offset:offset + 4]
       print(f"  {offset:04x}:  {chunk.hex(' ')}")
   
-  print(f"\n.bss ({program['section_size']['.bss']} bytes reserved)")
+  print(f".bss ({program['section_size']['.bss']} bytes reserved)")
 
+  print()
   for section in SECTION_BASES:
-    print(f"\n{section}")
+    print(f"{section}")
 
     for name, symbol in program["symbols"].items():
       if isinstance(symbol, dict) and symbol.get("section") == section:
         print(f"  {symbol['offset']:04x}  {name}")
 
-def main(input_filename, output_filename):
-  program = {
-    "section_size": {},
-    "section_data": {},
-    "symbols": {},
-    "relocations": {}
-  }
+def main(input_filename, output_filename, debug=False):
+  source = read_file(input_filename)
+  tokens = expand_pseudo(tokenize(source))
+  symbols, section_sizes = first_pass(tokens)
+  program = assemble_sections(tokens, symbols, section_sizes)
 
-  program_file  = read_file(input_filename)
-  tokens        = tokenize(program_file)
-  tokens_expand = expand_pseudo(tokens)
+  if debug:
+    print_sections(program)
 
-  first_pass(tokens_expand, program)
-  assemble_sections(tokens_expand, program)
-  tokens_expand = resolve_pseudo_label(tokens_expand, program)
-
-  instructions = parse(tokens_expand, program)
-
-  machine_code = encode(instructions, program)
-
-  print_sections(program)
-
-  write_file(output_filename, machine_code);
+  text = program["section_data"][".text"]
+  words = (int.from_bytes(text[i:i + 4], "little") for i in range(0, len(text), 4))
+  write_file(output_filename, words)
 
 if __name__ == "__main__":
-  if len(sys.argv) != 3:
-    print(f"Need input/output files: python3 {sys.argv[0]} <input.s> <output.hex>")
-    sys.exit(1)
-  main(sys.argv[1], sys.argv[2])
+  args = sys.argv[1:]
+  debug_present = bool(args and args[0] in ("DEBUG=0", "DEBUG=1"))
+  debug_state = bool(args and args[0] == "DEBUG=1")
+  if debug_present:
+    args = args[1:]
+  if len(args) != 2:
+    sys.exit("Usage: python3 assembler.py [DEBUG=0|DEBUG=1] input.s output.hex")
+  main(args[0], args[1], debug_state)

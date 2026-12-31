@@ -1,3 +1,4 @@
+import argparse
 import subprocess
 import sys
 
@@ -34,16 +35,17 @@ def run_gnu_assembler(filename, gnu_prefix):
       if len(parts) >= 2 and parts[0].endswith(":") and parts[0][:-1].isalnum():
         file.write(parts[1] + "\n")
 
-def run_own_assembler(filename, own_prefix):
+def run_own_assembler(filename, own_prefix, debug=False):
   subprocess.run([
     "python3",
     "assembler.py",
+    f"DEBUG={int(debug)}",
     filename,
     f"{own_prefix}.hex"
   ], check = True)
 
 def compare_files(file1, file2):
-  with open(file1) as f:
+  with open(f"{file1}.hex") as f:
     expected = f.readlines()
 
   with open(f"{file2}.hex") as f:
@@ -66,25 +68,20 @@ def compare_files(file1, file2):
     print("FAIL: files have different lengths")
 
 def main():
-  if sys.argv[1] == "DEBUG=1":
-    filename = sys.argv[2]
-    own_prefix = "tests/assembler_file_own"
-    run_own_assembler(filename, own_prefix)
+  parser = argparse.ArgumentParser()
+  parser.add_argument("source")
+  parser.add_argument("--debug", action="store_true")
+  args = parser.parse_args()
 
-  else:
-    if len(sys.argv) != 2:
-      print(f"Need input/output files: python3 {sys.argv[0]} <input.s>")
-      sys.exit(1)
+  own_prefix = "tests/assembler_file_own"
+  if args.debug:
+    run_own_assembler(args.source, own_prefix, debug=True)
+    return
 
-    filename = sys.argv[1]
-
-    gnu_prefix = "tests/assembler_file_gnu"
-    own_prefix = "tests/assembler_file_own"
-
-    run_gnu_assembler(filename, gnu_prefix)
-    run_own_assembler(filename, own_prefix)
-
-    compare_files(f"{gnu_prefix}.hex", own_prefix)
+  gnu_prefix = "tests/assembler_file_gnu"
+  run_gnu_assembler(args.source, gnu_prefix)
+  run_own_assembler(args.source, own_prefix)
+  compare_files(gnu_prefix, own_prefix)
 
 if __name__ == "__main__":
   main()

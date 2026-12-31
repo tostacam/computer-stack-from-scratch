@@ -1,7 +1,7 @@
 TEST_FILE = tests/section_labels.s
 
 debug_assembler:
-	python3 validate_assembler.py DEBUG=1 $(TEST_FILE)
+	python3 validate_assembler.py $(TEST_FILE) --debug
 
 test_assembler:
 	python3 validate_assembler.py $(TEST_FILE)
