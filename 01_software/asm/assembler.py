@@ -3,8 +3,8 @@ from instruction_table import instruction_table
 
 SECTION_BASES = {
   ".text":    0x000,
-  ".data":    0x100,
-  ".rodata":  0x200,
+  ".rodata":  0x100,
+  ".data":    0x200,
   ".bss":     0x300,
 }
 
@@ -76,6 +76,7 @@ def expand_pseudo(tokens):
 
 def first_pass(tokens):
   symbol_table = {}
+  section_sizes = {}
   section_offsets = {section: 0 for section in SECTION_BASES}
   section_current = ".text"
 
@@ -97,10 +98,10 @@ def first_pass(tokens):
 
     # labels within section
     if token[0].endswith(":"):
-      symbol_table[token[0].strip(":")] = (
-        SECTION_BASES[section_current]
-        + section_offsets[section_current]
-      )
+      symbol_table[token[0].strip(":")] = {
+        "section": section_current,
+        "offset": section_offsets[section_current]
+      }
 
       token = token[1:]
 
@@ -125,7 +126,14 @@ def first_pass(tokens):
     else:
       section_offsets[section_current] += 4
 
-  return symbol_table
+  section_sizes = {
+      ".text": section_offsets[".text"],
+      ".rodata": section_offsets[".rodata"],
+      ".data": section_offsets[".data"],
+      ".bss": section_offsets[".bss"]
+  }
+
+  return symbol_table, section_sizes
 
 def resolve_value(value, symbol_table):
   if value in symbol_table:
@@ -146,7 +154,7 @@ def resolve_pseudo_label(tokens, symbol_table):
       rd    = token[1]
       label = token[2]
 
-      offset    = symbol_table[label] - pc;
+      offset    = symbol_table[label]["offset"] - pc;
       upper_val = (offset + 0x800) >> 12
       lower_val = offset - (upper_val << 12)
 
@@ -158,7 +166,7 @@ def resolve_pseudo_label(tokens, symbol_table):
     elif token[0] == "call":
       label = token[1]
 
-      offset    = symbol_table[label] - pc;
+      offset    = symbol_table[label]["offset"] - pc;
       upper_val = (offset + 0x800) >> 12
       lower_val = offset - (upper_val << 12)
 
@@ -263,7 +271,7 @@ def parse(tokens, symbol_table):
         "mnemonic": mnemonic,
         "rs1"     : register_number(token[1]),
         "rs2"     : register_number(token[2]),
-        "label"   : symbol_table[token[3]]
+        "label"   : symbol_table[token[3]]["offset"]
       }
     elif instruction_type == "U":
       instruction = {
@@ -277,7 +285,7 @@ def parse(tokens, symbol_table):
         "type"    : "J",
         "mnemonic": mnemonic,
         "rd"      : register_number(token[1]),
-        "label"   : symbol_table[token[2]]
+        "label"   : symbol_table[token[2]]["offset"]
       }
 
     instructions.append(instruction)
@@ -409,8 +417,9 @@ def main(input_filename, output_filename):
   program       = read_file(input_filename)
   tokens        = tokenize(program)
   tokens_expand = expand_pseudo(tokens)
-  symbol_table  = first_pass(tokens_expand)
+  symbol_table, section_sizes = first_pass(tokens_expand)
   print(symbol_table)
+  print(section_sizes)
   tokens_expand = resolve_pseudo_label(tokens_expand, symbol_table)
   instructions  = parse(tokens_expand, symbol_table)
   machine_code  = encode(instructions, symbol_table)
