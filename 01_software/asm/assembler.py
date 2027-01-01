@@ -5,7 +5,8 @@ from instruction_table import instruction_table
 DATA_SIZES = {
   ".byte": 1, 
   ".half": 2,
-  ".word": 4
+  ".word": 4,
+  ".dword": 8,
 }
 SECTION_BASES = {
   ".text":    0x000,
@@ -96,7 +97,7 @@ def first_pass(tokens):
     new_section = section_name(token)
     if new_section is not None:
       if new_section not in offsets:
-        raise ValueError(f"Unknown section: {new_section}")
+        raise ValueError(f"unknown section: {new_section}")
       section = new_section
       continue
 
@@ -112,11 +113,11 @@ def first_pass(tokens):
 
     op = token[0]
     if op in DATA_SIZES:
-      offsets[section] += DATA_SIZES[op]
+      offsets[section] += DATA_SIZES[op] * (len(token) - 1)
     elif op == ".space":
       size = int(token[1], 0)
       if size < 0:
-        raise ValueError("Negative .space size")
+        raise ValueError("negative .space size")
       offsets[section] += size
     elif op in ("la", "call"):
       offsets[section] += 8
@@ -127,6 +128,12 @@ def first_pass(tokens):
 
 def assemble_sections(tokens, symbols, section_sizes):
   data = {name: bytearray() for name in SECTION_BASES if name != ".bss"}
+  program = {
+    "symbols": symbols,
+    "section_size": section_sizes,
+    "section_data": data,
+    "relocations": [],
+  }
   text_tokens = []
   section = ".text"
 
@@ -151,23 +158,34 @@ def assemble_sections(tokens, symbols, section_sizes):
       continue
 
     if op in DATA_SIZES:
+      if section == ".text":
+        raise ValueError(f"{op} in .text is not supported yet; use .data or .rodata")
       size = DATA_SIZES[op]
-      value = int(token[1], 0) & ((1 << (size * 8)) - 1)
-      data[section].extend(value.to_bytes(size, "little"))
+      for operand in token[1:]:
+        value = symbols.get(operand)
+        if not isinstance(value, int):
+          try:
+            value = int(operand, 0)
+          except ValueError:
+            if op not in (".word", ".dword"):
+              raise ValueError(f"symbolic {op} is not supported: {operand}") from None
+            kind = "R_RISCV_32" if size == 4 else "R_RISCV_64"
+            add_relocation(program, operand, len(data[section]), kind, section=section)
+            data[section].extend(bytes(size))
+            continue
+        value &= (1 << (size * 8)) - 1
+        data[section].extend(value.to_bytes(size, "little"))
     elif op == ".space":
+      if section == ".text":
+        raise ValueError(".space in .text is not supported yet")
       data[section].extend(bytes(int(token[1], 0)))
     elif section == ".text":
       text_tokens.append(token)
     else:
       raise ValueError(f"Instruction outside .text: {op}")
 
-  program = {
-    "symbols": symbols,
-    "section_size": section_sizes,
-    "section_data": data,
-    "relocations": [],
-  }
-  expanded = resolve_pseudo_label(text_tokens, program)
+  collect_pseudo_relocations(text_tokens, program)
+  expanded = expand_relative_pseudos(text_tokens)
   instructions = parse(expanded, program)
   for instruction in encode(instructions, program):
     data[".text"].extend((instruction & 0xFFFFFFFF).to_bytes(4, "little"))
@@ -182,7 +200,7 @@ def resolve_value(value, symbols):
 
   return int(value, 0)
 
-def add_relocation(program, label, offset, relocation_type):
+def add_relocation(program, label, offset, relocation_type, section=".text"):
   if label not in program["symbols"]:
     program["symbols"][label] = {
       "section": None,
@@ -190,7 +208,7 @@ def add_relocation(program, label, offset, relocation_type):
     }
 
   program["relocations"].append({
-    "section": ".text",
+    "section": section,
     "offset": offset,
     "symbol": label,
     "type": relocation_type,
@@ -209,35 +227,34 @@ def expand_relative_instruction(rd, operation):
       ["auipc", rd, "0"],
       ["jalr", rd, "0", rd]
     ]
-  raise ValueError(f"Unsupported relative instruction: {operation}")
 
-def resolve_pseudo_label(tokens, program):
-  tokens_expand = []
-  offset = 0
-
+def expand_relative_pseudos(tokens):
+  expanded = []
   for token in tokens:
-    if token[0] == ".section" or (len(token) == 1 and token[0].endswith(":")):
-      continue
-
     if token[0] == "la":
-      rd, label = token[1], token[2]
+      expanded.extend(expand_relative_instruction(token[1], "la"))
+    elif token[0] == "call":
+      expanded.extend(expand_relative_instruction("x1", "call"))
+    else:
+      expanded.append(token)
+  return expanded
+
+def collect_pseudo_relocations(tokens, program):
+  # tokens contains only text instructions, with labels already removed.
+  offset = 0
+  for token in tokens:
+    if token[0] == "la":
+      label = token[2]
       add_relocation(program, label, offset, "R_RISCV_PCREL_HI20")
       lower_auipc = f".lower_auipc_{offset}"
       program["symbols"][lower_auipc] = {"section": ".text", "offset": offset}
       add_relocation(program, lower_auipc, offset + 4, "R_RISCV_PCREL_LO12_I")
-      tokens_expand.extend(expand_relative_instruction(rd, "la"))
       offset += 8
-
     elif token[0] == "call":
       add_relocation(program, token[1], offset, "R_RISCV_CALL_PLT")
-      tokens_expand.extend(expand_relative_instruction("x1", "call"))
       offset += 8
-
     else:
-      tokens_expand.append(token)
       offset += 4
-
-  return tokens_expand
 
 def parse(tokens, program):
   instructions = []
@@ -268,11 +285,6 @@ def parse(tokens, program):
     # data types
     if token[0] in [".word", ".half", ".byte", ".space"]:
       continue
-
-    if section_current != ".text":
-      raise ValueError(
-        f"no instruction allowed outside of .text for now"
-      )
 
     # pseudo-instructions
     if token[0] in ["la"]:
