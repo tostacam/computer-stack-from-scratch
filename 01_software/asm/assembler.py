@@ -1,4 +1,5 @@
 import sys
+from pprint import pprint
 from instruction_table import instruction_table
 
 DATA_SIZES = {
@@ -79,15 +80,12 @@ def expand_pseudo(tokens):
 
   return tokens_expand
 
-
-
 def section_name(token):
   if token[0] == ".section":
     return token[1]
   if len(token) == 1 and token[0] in SECTION_BASES:
     return token[0]
   return None
-
 
 def first_pass(tokens):
   offsets = dict.fromkeys(SECTION_BASES, 0)
@@ -126,7 +124,6 @@ def first_pass(tokens):
       offsets[section] += 4
 
   return symbols, offsets
-
 
 def assemble_sections(tokens, symbols, section_sizes):
   data = {name: bytearray() for name in SECTION_BASES if name != ".bss"}
@@ -176,7 +173,6 @@ def assemble_sections(tokens, symbols, section_sizes):
     data[".text"].extend((instruction & 0xFFFFFFFF).to_bytes(4, "little"))
   return program
 
-
 def resolve_value(value, symbols):
   if value in symbols:
     symbol = symbols[value]
@@ -186,42 +182,60 @@ def resolve_value(value, symbols):
 
   return int(value, 0)
 
+def add_relocation(program, label, offset, relocation_type):
+  if label not in program["symbols"]:
+    program["symbols"][label] = {
+      "section": None,
+      "offset": 0
+    }
+
+  program["relocations"].append({
+    "section": ".text",
+    "offset": offset,
+    "symbol": label,
+    "type": relocation_type,
+    "addend": 0
+  })
+
+def expand_relative_instruction(rd, operation):
+  if operation == "la":
+    return [
+      ["auipc", rd, "0"],
+      ["addi", rd, rd, "0"],
+    ]
+
+  if operation == "call":
+    return [
+      ["auipc", rd, "0"],
+      ["jalr", rd, "0", rd]
+    ]
+  raise ValueError(f"Unsupported relative instruction: {operation}")
+
 def resolve_pseudo_label(tokens, program):
   tokens_expand = []
-  pc = SECTION_BASES[".text"]
+  offset = 0
 
   for token in tokens:
     if token[0] == ".section" or (len(token) == 1 and token[0].endswith(":")):
       continue
 
-    elif token[0] == "la":
-      rd    = token[1]
-      label = token[2]
-
-      offset    = resolve_value(label, program["symbols"]) - pc
-      upper_val = (offset + 0x800) >> 12
-      lower_val = offset - (upper_val << 12)
-
-      tokens_expand.append(["auipc", rd, str(upper_val)])
-      tokens_expand.append(["addi", rd, rd, str(lower_val)])
-
-      pc += 8
+    if token[0] == "la":
+      rd, label = token[1], token[2]
+      add_relocation(program, label, offset, "R_RISCV_PCREL_HI20")
+      lower_auipc = f".lower_auipc_{offset}"
+      program["symbols"][lower_auipc] = {"section": ".text", "offset": offset}
+      add_relocation(program, lower_auipc, offset + 4, "R_RISCV_PCREL_LO12_I")
+      tokens_expand.extend(expand_relative_instruction(rd, "la"))
+      offset += 8
 
     elif token[0] == "call":
-      label = token[1]
-
-      offset    = resolve_value(label, program["symbols"]) - pc
-      upper_val = (offset + 0x800) >> 12
-      lower_val = offset - (upper_val << 12)
-
-      tokens_expand.append(["auipc", "x1", str(upper_val)])
-      tokens_expand.append(["jalr", "x1", str(lower_val), "x1"])   # RISC-V: x1 return address
-
-      pc += 8
+      add_relocation(program, token[1], offset, "R_RISCV_CALL_PLT")
+      tokens_expand.extend(expand_relative_instruction("x1", "call"))
+      offset += 8
 
     else:
       tokens_expand.append(token)
-      pc += 4
+      offset += 4
 
   return tokens_expand
 
@@ -460,22 +474,21 @@ def write_file(output_filename, machine_code):
 
 def print_sections(program):
   print()
-  for name, data in program["section_data"].items():
-    print(f"{name} ({program["section_size"][name]} bytes)")
-
-    for offset in range(0, len(data), 4):
-      chunk = data[offset:offset + 4]
-      print(f"  {offset:04x}:  {chunk.hex(' ')}")
-  
-  print(f".bss ({program['section_size']['.bss']} bytes reserved)")
-
-  print()
   for section in SECTION_BASES:
-    print(f"{section}")
+    data = program["section_data"].get(section, b"")
+    size = program["section_size"][section]
+    print(f"{section} ({size} bytes)")
+    for offset in range(0, size + 1, 4):
+      for symbol, symbol_data in program["symbols"].items():
+        if isinstance(symbol_data, dict) and symbol_data["section"] == section and symbol_data["offset"] == offset:
+          print(f"    {symbol}:")
 
-    for name, symbol in program["symbols"].items():
-      if isinstance(symbol, dict) and symbol.get("section") == section:
-        print(f"  {symbol['offset']:04x}  {name}")
+      for relocation in program["relocations"]:
+        if relocation["section"] == section and relocation["offset"] == offset:
+          print(f"    <{relocation["type"]}>  {relocation["symbol"]:10}")
+
+      if offset < len(data):
+        print(f"  {offset:04x}:  {data[offset:offset + 4].hex(' ')}")
 
 def main(input_filename, output_filename, debug=False):
   source = read_file(input_filename)
