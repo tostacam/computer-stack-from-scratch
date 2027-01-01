@@ -5,10 +5,13 @@ _start:
 
 loop:
   j loop
+  call uart_write
 
 .data
 counter:
-  .word 42
+  .half 42
+extra_var:
+  .word 32
 
 .section .rodata
 message:
